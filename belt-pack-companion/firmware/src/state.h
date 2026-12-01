@@ -6,14 +6,16 @@
 
 struct RadioProfile {
   const char *name;
-  float bitrateKbps;
-  float freqDevKhz;
-  float rxBwKhz;
+  uint8_t sf;     // spreading factor
+  float bwKhz;    // LoRa bandwidth
+  uint8_t cr;     // coding rate denominator, 4/cr
 };
 
+// Both fit a 34 B packet inside the 160 ms packet interval. SF9 is a quick
+// comparison point: ~2.5 dB less sensitive, ~62 ms on air.
 static const RadioProfile RADIO_PROFILES[] = {
-    {"200k", 200.0f, 50.0f, 467.0f},
-    {"300k", 300.0f, 75.0f, 467.0f},
+    {"SF10", 10, 500.0f, 5},
+    {"SF9", 9, 500.0f, 5},
 };
 static constexpr uint8_t NUM_RADIO_PROFILES = sizeof(RADIO_PROFILES) / sizeof(RADIO_PROFILES[0]);
 
@@ -37,6 +39,7 @@ struct SharedState {
 
   volatile bool ptt = false;
   volatile bool loopback = false;
+  volatile bool codecLoopback = false;
   volatile bool tone = false;
 
   // Radio profile currently applied, and a pending change request (-1 = none)
@@ -58,6 +61,7 @@ struct SharedState {
   volatile uint32_t i2sWriteShort = 0;
 
   volatile float lastRssi = 0;      // dBm, average over the last good packet
+  volatile float lastSnr = NAN;     // dB, LoRa SNR of the last good packet
   volatile float noiseFloor = NAN;  // dBm, mean channel power while nobody is transmitting
   volatile uint32_t lastRxMs = 0;
 
@@ -75,7 +79,7 @@ struct SharedState {
 // Per-interval accumulators, rolled into the history graphs once a second.
 struct IntervalStats {
   uint32_t rx = 0, lost = 0, bad = 0;
-  float rssiSum = 0;
+  float rssiSum = 0, snrSum = 0;
   uint32_t rssiN = 0;
   float noiseSumMw = 0;  // averaged in linear power, not dB
   uint32_t noiseN = 0;
@@ -84,7 +88,3 @@ struct IntervalStats {
 extern SharedState g;
 extern IntervalStats gInterval;
 extern portMUX_TYPE gIntervalLock;
-
-// Estimated SNR: packet RSSI minus measured noise floor. The SX1262 only
-// reports a true SNR for LoRa packets, not FSK.
-inline float estimateSnr(float rssi, float noise) { return isnan(noise) ? NAN : rssi - noise; }

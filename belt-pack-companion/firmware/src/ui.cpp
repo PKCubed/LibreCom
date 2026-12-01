@@ -44,10 +44,8 @@ static void rollHistory() {
   gInterval = IntervalStats();
   portEXIT_CRITICAL(&gIntervalLock);
 
-  float rssi = s.rssiN ? s.rssiSum / s.rssiN : NAN;
-  float noise = s.noiseN ? 10.0f * log10f(s.noiseSumMw / s.noiseN) : (float)g.noiseFloor;
-  histRssi.push(rssi);
-  histSnr.push(isnan(rssi) ? NAN : estimateSnr(rssi, noise));
+  histRssi.push(s.rssiN ? s.rssiSum / s.rssiN : NAN);
+  histSnr.push(s.rssiN ? s.snrSum / s.rssiN : NAN);
   histLoss.push((s.rx + s.lost) ? 100.0f * s.lost / (s.rx + s.lost) : NAN);
 }
 
@@ -126,7 +124,7 @@ static void drawGraph(const char *title, const char *unit, const History &h, flo
 
 static void drawMain(uint32_t now) {
   char line[32];
-  bool receiving = !g.ptt && g.lastRxMs != 0 && (now - g.lastRxMs) < 200;
+  bool receiving = !g.ptt && g.lastRxMs != 0 && (now - g.lastRxMs) < 400;
 
   display.setFont(u8g2_font_6x10_tf);
   const char *state = !g.codecOk  ? "CODEC FAIL"
@@ -134,6 +132,7 @@ static void drawMain(uint32_t now) {
                       : g.ptt      ? "TALK"
                       : g.tone     ? "TONE"
                       : receiving  ? "RECEIVE"
+                      : g.codecLoopback ? "C2 LOOPBACK"
                       : g.loopback ? "LOOPBACK"
                                    : "LISTEN";
   display.drawStr(0, 8, state);
@@ -146,12 +145,7 @@ static void drawMain(uint32_t now) {
     snprintf(line, sizeof(line), "TX %lu  drop %lu", (unsigned long)g.txPackets, (unsigned long)g.txDropped);
     display.drawStr(0, 21, line);
   } else if (g.lastRxMs) {
-    float rssi = g.lastRssi;
-    float snr = estimateSnr(rssi, noise);
-    if (isnan(snr))
-      snprintf(line, sizeof(line), "RSSI %.0f  SNR --", rssi);
-    else
-      snprintf(line, sizeof(line), "RSSI %.0f  SNR~%.0f", rssi, snr);
+    snprintf(line, sizeof(line), "RSSI %.0f  SNR %.1f", (float)g.lastRssi, (float)g.lastSnr);
     display.drawStr(0, 21, line);
   } else {
     display.drawStr(0, 21, "RSSI --   SNR --");
@@ -243,7 +237,7 @@ static void drawSettings() {
   display.drawStr(0, 8, "SETTINGS");
   display.drawHLine(0, 10, 128);
 
-  snprintf(line, sizeof(line), "%cBitrate %.0f kbps", settingsItem == ITEM_BITRATE ? '>' : ' ', p.bitrateKbps);
+  snprintf(line, sizeof(line), "%cMode SF%u / %.0fk", settingsItem == ITEM_BITRATE ? '>' : ' ', p.sf, p.bwKhz);
   display.drawStr(0, 22, line);
   snprintf(line, sizeof(line), "%cFreq %.1f MHz", settingsItem == ITEM_FREQ ? '>' : ' ', RADIO_FREQS[g.freqIdx]);
   display.drawStr(0, 32, line);
@@ -251,7 +245,7 @@ static void drawSettings() {
   display.drawStr(0, 42, line);
 
   display.setFont(u8g2_font_5x7_tf);
-  snprintf(line, sizeof(line), " dev %.0fk  rx bw %.0fk", p.freqDevKhz, p.rxBwKhz);
+  snprintf(line, sizeof(line), " LoRa CR 4/%u  Codec2 1600", p.cr);
   display.drawStr(0, 52, line);
   display.drawStr(0, 63, "B1 next  B2 change. Match!");
 }
@@ -330,8 +324,8 @@ void tick(uint32_t now) {
   display.clearBuffer();
   switch (page) {
     case PAGE_MAIN: drawMain(now); break;
-    case PAGE_RSSI: drawGraph("RSSI", "dBm", histRssi, -120, -40, 20, false); break;
-    case PAGE_SNR: drawGraph("SNR~", "dB", histSnr, 0, 60, 10, false); break;
+    case PAGE_RSSI: drawGraph("RSSI", "dBm", histRssi, -130, -50, 20, false); break;
+    case PAGE_SNR: drawGraph("SNR", "dB", histSnr, -20, 20, 10, false); break;
     case PAGE_LOSS: drawGraph("LOSS", "%", histLoss, 0, 100, 25, true); break;
     case PAGE_SCAN: drawScan(); break;
     case PAGE_SETTINGS: drawSettings(); break;

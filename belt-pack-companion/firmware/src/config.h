@@ -47,19 +47,27 @@
 // Audio
 // ---------------------------------------------------------------------------
 #define AUDIO_SAMPLE_RATE      8000
-#define SAMPLES_PER_PACKET     120          // 15 ms of audio per packet
+#define C2_FRAME_SAMPLES       320          // Codec2 1600: 40 ms per frame
+#define C2_FRAME_BYTES         8            // Codec2 1600: 64 bits per frame
+#define C2_FRAMES_PER_PACKET   4            // 160 ms of audio per packet
+#define SAMPLES_PER_PACKET     (C2_FRAME_SAMPLES * C2_FRAMES_PER_PACKET)
 #define MIC_PGA_GAIN_DB        30           // codec MICPGA gain, 0..47.5 dB
 #define DAC_VOLUME_DB          0            // codec DAC digital volume, -63.5..+24 dB
 #define HP_GAIN_DB             0            // headphone driver gain, -6..+29 dB
-#define JITTER_PREBUFFER_PKTS  2            // packets buffered before playback starts
+// Playback starts once this much audio is buffered. One packet plus one
+// Codec2 frame of slack covers arrival jitter and decode time.
+#define JITTER_PREBUFFER_SAMPLES (SAMPLES_PER_PACKET + C2_FRAME_SAMPLES)
 
 // ---------------------------------------------------------------------------
-// Radio (SX1262 GFSK)
-// 120 x 16-bit samples + 2-byte header = 242 B payload, sent every 15 ms:
-// ~10 ms on air at 200 kbps, ~6.7 ms at 300 kbps. Bitrate profiles live in
-// state.h and are selectable on the settings screen.
+// Radio (SX1262 LoRa)
+// 4 Codec2 frames (32 B) + 2-byte header = 34 B payload, sent every 160 ms:
+// ~113 ms on air at SF10 / 500 kHz. 500 kHz LoRa counts as digital
+// modulation under FCC 15.247, so no frequency hopping is needed.
+// Modulation profiles live in state.h and are selectable on the settings
+// screen.
 // ---------------------------------------------------------------------------
 // Frequency is selectable on the settings screen (list in state.h).
 // TX power is selectable on the settings screen (list in state.h).
-#define RADIO_PREAMBLE_BITS    32
+#define RADIO_PREAMBLE_SYMBOLS 8
+#define RADIO_SYNC_WORD        0x12         // private network (not LoRaWAN 0x34)
 #define RADIO_TCXO_VOLTAGE     1.8

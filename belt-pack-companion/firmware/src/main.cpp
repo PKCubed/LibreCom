@@ -1,7 +1,7 @@
 // LibreCom companion board bring-up: push-to-talk walkie talkie.
 //
-// Hold PTT to talk. Audio is 8 kHz / 16-bit mono PCM, sent uncompressed over
-// SX1262 GFSK in 15 ms packets. Everyone else listens.
+// Hold PTT to talk. Audio is 8 kHz mono, compressed with Codec2 1600 and sent
+// over SX1262 LoRa (SF10 / 500 kHz) in 160 ms packets. Everyone else listens.
 //
 // Buttons:
 //   Button 1 - next screen (main / RSSI / SNR / loss / spectrum scan / settings);
@@ -12,9 +12,10 @@
 // Serial commands:
 //   t = toggle 1 kHz test tone (also sent over the air while PTT is held)
 //   l = toggle local mic -> headphone loopback (via the ESP32)
+//   c = toggle local mic -> Codec2 encode/decode -> headphone loopback
 //   b = toggle analog mic -> HPL bypass (inside the codec)
 //   +/- = mic gain up/down 6 dB
-//   p = cycle radio bitrate profile, f = cycle frequency, w = cycle TX power
+//   p = cycle LoRa modulation profile, f = cycle frequency, w = cycle TX power
 //   s = run a spectrum scan and print it, o = toggle display sleep
 //   d = dump codec status, a = capture raw mic I2S frames, r = reset stats
 
@@ -23,6 +24,7 @@
 #include <RadioLib.h>
 #include <SPI.h>
 #include <Wire.h>
+#include <codec2.h>
 #include <driver/i2s.h>
 
 #include "codec.h"
@@ -42,7 +44,7 @@ static constexpr uint8_t PACKET_MAGIC = 0x4C;  // 'L'
 struct __attribute__((packed)) AudioPacket {
   uint8_t magic;
   uint8_t seq;
-  int16_t samples[SAMPLES_PER_PACKET];
+  uint8_t frames[C2_FRAMES_PER_PACKET][C2_FRAME_BYTES];  // Codec2 1600
 };
 
 // ---------------------------------------------------------------------------
@@ -63,7 +65,7 @@ static volatile size_t captureIdx = CAPTURE_FRAMES;  // == CAPTURE_FRAMES means 
 // ---------------------------------------------------------------------------
 // Jitter buffer: radio task pushes, audio task pops
 // ---------------------------------------------------------------------------
-static constexpr size_t JB_SIZE = 2048;  // 256 ms
+static constexpr size_t JB_SIZE = 8192;  // 1 s
 static int16_t jbBuf[JB_SIZE];
 static size_t jbHead = 0, jbCount = 0;
 static bool jbPlaying = false;
@@ -85,7 +87,7 @@ static void jbPush(const int16_t *s, size_t n) {
 // Fills out[] with n samples, or silence while (re)buffering.
 static void jbPop(int16_t *out, size_t n) {
   portENTER_CRITICAL(&jbLock);
-  if (!jbPlaying && jbCount >= JITTER_PREBUFFER_PKTS * SAMPLES_PER_PACKET) jbPlaying = true;
+  if (!jbPlaying && jbCount >= JITTER_PREBUFFER_SAMPLES) jbPlaying = true;
   if (jbPlaying && jbCount >= n) {
     for (size_t i = 0; i < n; i++) {
       out[i] = jbBuf[jbHead];
@@ -128,7 +130,7 @@ static bool i2sBegin() {
   cfg.communication_format = I2S_COMM_FORMAT_STAND_I2S;
   cfg.intr_alloc_flags = ESP_INTR_FLAG_LEVEL1;
   cfg.dma_buf_count = 6;
-  cfg.dma_buf_len = SAMPLES_PER_PACKET;
+  cfg.dma_buf_len = C2_FRAME_SAMPLES;
   cfg.use_apll = false;
   cfg.tx_desc_auto_clear = true;
 
@@ -146,14 +148,19 @@ static bool i2sBegin() {
 }
 
 // ---------------------------------------------------------------------------
-// Audio task: paced by the codec's I2S clock, 15 ms per iteration
+// Audio task: paced by the codec's I2S clock, one 40 ms Codec2 frame per
+// iteration. Encodes while talking; received audio is decoded by the radio
+// task and arrives here as PCM through the jitter buffer.
 // ---------------------------------------------------------------------------
 static void audioTask(void *) {
-  static int16_t frames[SAMPLES_PER_PACKET * 2];  // interleaved L/R
-  static int16_t mono[SAMPLES_PER_PACKET];
+  static int16_t frames[C2_FRAME_SAMPLES * 2];  // interleaved L/R
+  static int16_t mono[C2_FRAME_SAMPLES];
+  CODEC2 *enc = codec2_create(CODEC2_MODE_1600);
+  CODEC2 *loopDec = codec2_create(CODEC2_MODE_1600);  // for the 'c' loopback test
   AudioPacket pkt;
   pkt.magic = PACKET_MAGIC;
   uint8_t seq = 0;
+  int frameIdx = 0;  // Codec2 frames filled in pkt so far
   bool wasTx = false;
 
   for (;;) {
@@ -180,7 +187,7 @@ static void audioTask(void *) {
     g.micPeak = peak;
 
     // 1 kHz at 8 kHz = 8 samples per cycle, about -6 dBFS
-    static int16_t tone[SAMPLES_PER_PACKET];
+    static int16_t tone[C2_FRAME_SAMPLES];
     if (g.tone) {
       static const int16_t sine[8] = {0, 11585, 16384, 11585, 0, -11585, -16384, -11585};
       static uint8_t phase = 0;
@@ -188,10 +195,25 @@ static void audioTask(void *) {
     }
 
     bool tx = g.ptt;
-    if (tx && n == SAMPLES_PER_PACKET) {
-      if (!wasTx) jbClear();
+    if (tx && !wasTx) {
+      jbClear();
+      frameIdx = 0;
+    }
+    if (tx && n == C2_FRAME_SAMPLES) {
+      codec2_encode(enc, pkt.frames[frameIdx], g.tone ? tone : mono);
+      if (++frameIdx == C2_FRAMES_PER_PACKET) {
+        frameIdx = 0;
+        pkt.seq = seq++;
+        if (xQueueSend(txQueue, &pkt, 0) != pdTRUE) g.txDropped++;
+      }
+    }
+    if (!tx && wasTx && frameIdx > 0) {
+      // PTT released mid-packet: pad with silence and send, so the end of
+      // the last word isn't clipped
+      memset(mono, 0, sizeof(mono));
+      while (frameIdx < C2_FRAMES_PER_PACKET) codec2_encode(enc, pkt.frames[frameIdx++], mono);
+      frameIdx = 0;
       pkt.seq = seq++;
-      memcpy(pkt.samples, g.tone ? tone : mono, sizeof(pkt.samples));
       if (xQueueSend(txQueue, &pkt, 0) != pdTRUE) g.txDropped++;
     }
     wasTx = tx;
@@ -201,6 +223,10 @@ static void audioTask(void *) {
       memset(mono, 0, sizeof(mono));
     } else if (g.tone) {
       memcpy(mono, tone, sizeof(mono));
+    } else if (g.codecLoopback && n == C2_FRAME_SAMPLES) {
+      uint8_t bits[C2_FRAME_BYTES];
+      codec2_encode(enc, bits, mono);
+      codec2_decode(loopDec, mono, bits);
     } else if (g.loopback) {
       // mono already holds the mic
     } else {
@@ -228,17 +254,17 @@ static void IRAM_ATTR onDio1() {
 static bool applyProfile(uint8_t idx) {
   const RadioProfile &p = RADIO_PROFILES[idx];
   radio.standby();
-  int st = radio.setBitRate(p.bitrateKbps);
-  if (st == RADIOLIB_ERR_NONE) st = radio.setFrequencyDeviation(p.freqDevKhz);
-  if (st == RADIOLIB_ERR_NONE) st = radio.setRxBandwidth(p.rxBwKhz);
+  int st = radio.setSpreadingFactor(p.sf);
+  if (st == RADIOLIB_ERR_NONE) st = radio.setBandwidth(p.bwKhz);
+  if (st == RADIOLIB_ERR_NONE) st = radio.setCodingRate(p.cr);
   if (st != RADIOLIB_ERR_NONE) {
     Serial.printf("[radio] profile %s failed: %d\n", p.name, st);
     return false;
   }
   g.profile = idx;
   g.noiseFloor = NAN;  // noise depends on rx bandwidth; re-measure
-  Serial.printf("[radio] profile %s: %.0f kbps, dev %.0f kHz, bw %.0f kHz\n", p.name, p.bitrateKbps,
-                p.freqDevKhz, p.rxBwKhz);
+  Serial.printf("[radio] profile %s: SF%u, bw %.0f kHz, CR 4/%u, %lu ms on air\n", p.name, p.sf, p.bwKhz, p.cr,
+                (unsigned long)(radio.getTimeOnAir(sizeof(AudioPacket)) / 1000));
   return true;
 }
 
@@ -310,8 +336,11 @@ static bool applyFrequency(uint8_t idx) {
 static void radioTask(void *) {
   enum { MODE_NONE, MODE_RX, MODE_TX, MODE_SCAN } mode = MODE_NONE;
   AudioPacket pkt;
+  CODEC2 *dec = codec2_create(CODEC2_MODE_1600);
+  static int16_t pcm[C2_FRAME_SAMPLES];
   int lastSeq = -1;
   uint32_t lastNoiseMs = 0;
+  uint32_t lastPttMs = 0;
 
   for (;;) {
     if (g.statsResetRequest) {
@@ -360,7 +389,10 @@ static void radioTask(void *) {
       mode = MODE_NONE;
     }
 
-    if (g.ptt) {
+    // After PTT is released, stay in TX until the audio task has queued the
+    // padded final packet (within one 40 ms frame) and the queue drains
+    if (g.ptt) lastPttMs = millis();
+    if (g.ptt || (mode == MODE_TX && (uxQueueMessagesWaiting(txQueue) > 0 || millis() - lastPttMs < 60))) {
       if (mode != MODE_TX) {
         radio.standby();
         mode = MODE_TX;
@@ -369,7 +401,7 @@ static void radioTask(void *) {
       ulTaskNotifyTake(pdTRUE, 0);
       int st = radio.startTransmit((uint8_t *)&pkt, sizeof(pkt));
       if (st == RADIOLIB_ERR_NONE) {
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));  // TxDone
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(300));  // TxDone (~113 ms at SF10)
         radio.finishTransmit();
         g.txPackets++;
       } else {
@@ -389,7 +421,7 @@ static void radioTask(void *) {
     if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20)) == 0) {
       // Idle channel: measure noise
       uint32_t now = millis();
-      if (now - g.lastRxMs > 100 && now - lastNoiseMs >= 20) {
+      if (now - g.lastRxMs > 400 && now - lastNoiseMs >= 20) {
         sampleNoise();
         lastNoiseMs = now;
       }
@@ -399,6 +431,7 @@ static void radioTask(void *) {
     size_t len = radio.getPacketLength();
     int st = radio.readData((uint8_t *)&pkt, min(len, sizeof(pkt)));
     float rssi = radio.getRSSI();
+    float snr = radio.getSNR();
     radio.startReceive();
 
     if (st != RADIOLIB_ERR_NONE || len != sizeof(pkt) || pkt.magic != PACKET_MAGIC) {
@@ -415,25 +448,30 @@ static void radioTask(void *) {
       uint8_t gap = (uint8_t)(pkt.seq - (uint8_t)lastSeq - 1);
       if (gap > 0 && gap < 128) {
         lost = gap;
-        for (int i = 0; i < min<int>(gap, 3); i++) jbPush(nullptr, SAMPLES_PER_PACKET);
+        if (gap <= 2) jbPush(nullptr, gap * SAMPLES_PER_PACKET);
       }
     }
     lastSeq = pkt.seq;
 
     int16_t peak = 0;
-    for (int i = 0; i < SAMPLES_PER_PACKET; i++) peak = max<int16_t>(peak, abs(pkt.samples[i]));
+    for (int f = 0; f < C2_FRAMES_PER_PACKET; f++) {
+      codec2_decode(dec, pcm, pkt.frames[f]);
+      for (int i = 0; i < C2_FRAME_SAMPLES; i++) peak = max<int16_t>(peak, abs(pcm[i]));
+      jbPush(pcm, C2_FRAME_SAMPLES);
+    }
     if (peak > g.rxPeak) g.rxPeak = peak;
 
-    jbPush(pkt.samples, SAMPLES_PER_PACKET);
     g.rxPackets++;
     g.rxLost += lost;
     g.lastRssi = rssi;
+    g.lastSnr = snr;
     g.lastRxMs = millis();
 
     portENTER_CRITICAL(&gIntervalLock);
     gInterval.rx++;
     gInterval.lost += lost;
     gInterval.rssiSum += rssi;
+    gInterval.snrSum += snr;
     gInterval.rssiN++;
     portEXIT_CRITICAL(&gIntervalLock);
   }
@@ -445,28 +483,26 @@ static void radioTask(void *) {
 static bool radioBegin(uint8_t profile, uint8_t freqIdx, uint8_t powerIdx) {
   const RadioProfile &p = RADIO_PROFILES[profile];
   SPI.begin(PIN_LORA_SCK, PIN_LORA_MISO, PIN_LORA_MOSI, PIN_LORA_NSS);
-  int st = radio.beginFSK(RADIO_FREQS[freqIdx], p.bitrateKbps, p.freqDevKhz, p.rxBwKhz, TX_POWERS[powerIdx],
-                          RADIO_PREAMBLE_BITS, RADIO_TCXO_VOLTAGE);
+  int st = radio.begin(RADIO_FREQS[freqIdx], p.bwKhz, p.sf, p.cr, RADIO_SYNC_WORD, TX_POWERS[powerIdx],
+                       RADIO_PREAMBLE_SYMBOLS, RADIO_TCXO_VOLTAGE);
   if (st != RADIOLIB_ERR_NONE) {
-    Serial.printf("[radio] beginFSK failed: %d\n", st);
+    Serial.printf("[radio] begin failed: %d\n", st);
     return false;
   }
   g.profile = profile;
   g.freqIdx = freqIdx;
   g.powerIdx = powerIdx;
-  uint8_t sync[] = {0x4C, 0x49, 0x42, 0x52};  // "LIBR"
-  radio.setSyncWord(sync, sizeof(sync));
-  radio.setDataShaping(RADIOLIB_SHAPING_0_5);
-  radio.setCRC(2);
+  radio.setCRC(true);
   radio.setDio2AsRfSwitch(true);
   radio.setCurrentLimit(140);
-  // Keep the TCXO running between packets; otherwise every TX pays a 5 ms
-  // oscillator start-up, which doesn't fit in the 15 ms packet interval.
+  // Keep the TCXO running between packets so each TX doesn't pay a 5 ms
+  // oscillator start-up.
   st = radio.setStandbyXOSC(true);
   if (st != RADIOLIB_ERR_NONE) Serial.printf("[radio] setStandbyXOSC failed: %d\n", st);
   radio.setDio1Action(onDio1);
-  Serial.printf("[radio] %.1f MHz, %d dBm, profile %s: %.0f kbps, dev %.0f kHz, bw %.0f kHz\n",
-                RADIO_FREQS[freqIdx], TX_POWERS[powerIdx], p.name, p.bitrateKbps, p.freqDevKhz, p.rxBwKhz);
+  Serial.printf("[radio] %.1f MHz, %d dBm, profile %s: SF%u, bw %.0f kHz, CR 4/%u, %lu ms on air\n",
+                RADIO_FREQS[freqIdx], TX_POWERS[powerIdx], p.name, p.sf, p.bwKhz, p.cr,
+                (unsigned long)(radio.getTimeOnAir(sizeof(AudioPacket)) / 1000));
   return true;
 }
 
@@ -507,8 +543,9 @@ void setup() {
   if (g.codecOk) codec::dumpStatus();
 
   txQueue = xQueueCreate(4, sizeof(AudioPacket));
-  xTaskCreatePinnedToCore(audioTask, "audio", 4096, nullptr, 10, nullptr, 1);
-  if (g.radioOk) xTaskCreatePinnedToCore(radioTask, "radio", 4096, nullptr, 9, &radioTaskHandle, 0);
+  // Codec2 keeps large working buffers on the stack
+  xTaskCreatePinnedToCore(audioTask, "audio", 32768, nullptr, 10, nullptr, 1);
+  if (g.radioOk) xTaskCreatePinnedToCore(radioTask, "radio", 32768, nullptr, 9, &radioTaskHandle, 0);
 
   digitalWrite(PIN_LED_RED, LOW);
   digitalWrite(PIN_LED_GREEN, LOW);
@@ -596,6 +633,10 @@ static void handleSerial() {
         g.loopback = !g.loopback;
         Serial.printf("[test] loopback %s\n", g.loopback ? "ON" : "off");
         break;
+      case 'c':
+        g.codecLoopback = !g.codecLoopback;
+        Serial.printf("[test] Codec2 loopback %s\n", g.codecLoopback ? "ON" : "off");
+        break;
       case 'b':
         bypass = !bypass;
         codec::setAnalogBypass(bypass);
@@ -636,7 +677,7 @@ void loop() {
   }
   handleSerial();
 
-  bool receiving = !g.ptt && g.lastRxMs != 0 && (now - g.lastRxMs) < 200;
+  bool receiving = !g.ptt && g.lastRxMs != 0 && (now - g.lastRxMs) < 400;
   digitalWrite(PIN_LED_RED, g.ptt);
   digitalWrite(PIN_LED_GREEN, receiving);
 
@@ -648,9 +689,9 @@ void loop() {
     float lossAll = (rx + lost) ? 100.0f * lost / (rx + lost) : 0.0f;
     float rssi = g.lastRssi, noise = g.noiseFloor;
     Serial.printf("%.0f %s %ddBm ptt=%d rx=%lu lost=%lu loss1s=%.1f%% lossAll=%.1f%% bad=%lu rssi=%.1f noise=%.1f "
-                  "snr~%.1f underruns=%lu tx=%lu txdrop=%lu jb=%u mic=%d\n",
+                  "snr=%.1f underruns=%lu tx=%lu txdrop=%lu jb=%u mic=%d\n",
                   RADIO_FREQS[g.freqIdx], RADIO_PROFILES[g.profile].name, TX_POWERS[g.powerIdx], g.ptt, (unsigned long)rx, (unsigned long)lost,
-                  ui::lastIntervalLoss(), lossAll, (unsigned long)g.rxBad, rssi, noise, estimateSnr(rssi, noise),
+                  ui::lastIntervalLoss(), lossAll, (unsigned long)g.rxBad, rssi, noise, (float)g.lastSnr,
                   (unsigned long)g.underruns, (unsigned long)g.txPackets, (unsigned long)g.txDropped,
                   (unsigned)jbLevel(), g.micPeak);
   }
