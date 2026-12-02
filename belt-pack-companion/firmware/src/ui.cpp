@@ -132,7 +132,7 @@ static void drawMain(uint32_t now) {
                       : g.ptt      ? "TALK"
                       : g.tone     ? "TONE"
                       : receiving  ? "RECEIVE"
-                      : g.codecLoopback ? "C2 LOOPBACK"
+                      : g.opusLoopback ? "OPUS LOOP"
                       : g.loopback ? "LOOPBACK"
                                    : "LISTEN";
   display.drawStr(0, 8, state);
@@ -151,7 +151,9 @@ static void drawMain(uint32_t now) {
     display.drawStr(0, 21, "RSSI --   SNR --");
   }
 
-  if (isnan(noise))
+  if (g.ptt)  // encoder load: must stay well under the 20 ms frame
+    snprintf(line, sizeof(line), "Enc %.1fms  cx %u", g.encUsMax / 1000.0f, g.opusComplexity);
+  else if (isnan(noise))
     snprintf(line, sizeof(line), "Noise --");
   else
     snprintf(line, sizeof(line), "Noise %.0f  TX %ddBm", noise, TX_POWERS[g.powerIdx]);
@@ -237,7 +239,7 @@ static void drawSettings() {
   display.drawStr(0, 8, "SETTINGS");
   display.drawHLine(0, 10, 128);
 
-  snprintf(line, sizeof(line), "%cMode SF%u / %.0fk", settingsItem == ITEM_BITRATE ? '>' : ' ', p.sf, p.bwKhz);
+  snprintf(line, sizeof(line), "%cMode SF%u Opus %s", settingsItem == ITEM_BITRATE ? '>' : ' ', p.sf, p.name);
   display.drawStr(0, 22, line);
   snprintf(line, sizeof(line), "%cFreq %.1f MHz", settingsItem == ITEM_FREQ ? '>' : ' ', RADIO_FREQS[g.freqIdx]);
   display.drawStr(0, 32, line);
@@ -245,7 +247,7 @@ static void drawSettings() {
   display.drawStr(0, 42, line);
 
   display.setFont(u8g2_font_5x7_tf);
-  snprintf(line, sizeof(line), " LoRa CR 4/%u  Codec2 1600", p.cr);
+  snprintf(line, sizeof(line), " LoRa %.0fk CR 4/%u", p.bwKhz, p.cr);
   display.drawStr(0, 52, line);
   display.drawStr(0, 63, "B1 next  B2 change. Match!");
 }

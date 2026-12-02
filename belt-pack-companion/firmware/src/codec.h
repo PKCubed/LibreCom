@@ -7,9 +7,12 @@
 //
 // Clocking: 24.576 MHz oscillator on MCLK, no PLL. The codec is I2S master
 // (drives BCLK and WCLK), the ESP32 is slave.
-//   DAC: 24.576M / NDAC 2 / MDAC 3 / DOSR 512  = 8 kHz
-//   ADC: 24.576M / NADC 2 / MADC 12 / AOSR 128 = 8 kHz
-//   BCLK = DAC_MOD_CLK (4.096 MHz) / 16 = 256 kHz = 32 x fs (16-bit stereo)
+//   DAC: 24.576M / NDAC 2 / MDAC / DOSR = fs
+//        (MDAC 3: DOSR 512 @ 8 kHz, 256 @ 16 kHz; MDAC 4: DOSR 128 @ 24k, 64 @ 48k)
+//   ADC: 24.576M / NADC / MADC / AOSR 128 = fs
+//        (NADC 2: MADC 12 @ 8k, 6 @ 16k, 4 @ 24k; NADC 1: MADC 4 @ 48k)
+//   BCLK = DAC_MOD_CLK / N = 32 x fs (16-bit stereo)
+// fs is AUDIO_SAMPLE_RATE in config.h.
 //
 // Analog: mic on IN1_L (single-ended, MICBIAS 2.5 V), headphones on HPL/HPR.
 namespace codec {

@@ -4,18 +4,20 @@
 
 #include <Arduino.h>
 
+#include "config.h"
+
 struct RadioProfile {
   const char *name;
   uint8_t sf;     // spreading factor
   float bwKhz;    // LoRa bandwidth
   uint8_t cr;     // coding rate denominator, 4/cr
+  int opusBps;    // constant Opus bitrate
 };
 
-// Both fit a 34 B packet inside the 160 ms packet interval. SF9 is a quick
-// comparison point: ~2.5 dB less sensitive, ~62 ms on air.
+// Sensitivity is from Semtech's formula (NF 6 dB); airtime is per 80 ms packet.
 static const RadioProfile RADIO_PROFILES[] = {
-    {"SF10", 10, 500.0f, 5},
-    {"SF9", 9, 500.0f, 5},
+    {"6k", 8, 500.0f, 5, 6000},    // ~-121 dBm, ~62 ms on air
+    {"12k", 7, 500.0f, 5, 12000},  // ~-118.5 dBm, ~56 ms
 };
 static constexpr uint8_t NUM_RADIO_PROFILES = sizeof(RADIO_PROFILES) / sizeof(RADIO_PROFILES[0]);
 
@@ -39,7 +41,7 @@ struct SharedState {
 
   volatile bool ptt = false;
   volatile bool loopback = false;
-  volatile bool codecLoopback = false;
+  volatile bool opusLoopback = false;
   volatile bool tone = false;
 
   // Radio profile currently applied, and a pending change request (-1 = none)
@@ -67,6 +69,10 @@ struct SharedState {
 
   volatile int16_t micPeak = 0;
   volatile int16_t rxPeak = 0;  // cleared by the UI each time it reads it
+  volatile uint8_t opusBwForce = 0;  // index into OPUS_BW_FORCE (0 = auto)
+  volatile uint8_t opusComplexity = OPUS_COMPLEXITY;  // 0..10, live-adjustable from serial
+  volatile int opusBw = 0;           // bandwidth Opus actually coded the last frame with
+  volatile uint32_t encUsMax = 0, decUsMax = 0;  // worst Opus frame times, cleared by the serial log
 
   // Spectrum scan (radio task fills these while scanActive is set)
   volatile bool scanActive = false;

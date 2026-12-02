@@ -51,18 +51,32 @@ bool begin(TwoWire &wire, int resetPin) {
 
   // ---- Clocks (page 0) ----
   w(0, 0x04, 0x00);  // CODEC_CLKIN = MCLK, PLL unused
-  w(0, 0x0B, 0x82);  // NDAC = 2, powered
-  w(0, 0x0C, 0x83);  // MDAC = 3, powered
-  w(0, 0x0D, 0x02);  // DOSR = 512 (MSB)
-  w(0, 0x0E, 0x00);  // DOSR = 512 (LSB)
-  w(0, 0x12, 0x82);  // NADC = 2, powered
-  w(0, 0x13, 0x8C);  // MADC = 12, powered
+  // DAC_MOD_CLK = 24.576M / NDAC 2 / MDAC: 4.096 MHz (MDAC 3) for 8/16 kHz,
+  // 3.072 MHz (MDAC 4) for 24/48 kHz, so DOSR is an integer and DOSR x fs
+  // stays in the datasheet's 2.8-6.2 MHz window.
+  // ADC_MOD_CLK = 24.576M / NADC / MADC, with AOSR 128. NADC drops to 1 at
+  // 48 kHz so MADC x AOSR / 32 still covers the PRB_R1 resource class.
+  constexpr uint8_t MDAC = (4096000 % AUDIO_SAMPLE_RATE == 0) ? 3 : 4;
+  constexpr uint32_t DAC_MOD_CLK = 24576000 / 2 / MDAC;
+  constexpr uint16_t DOSR = DAC_MOD_CLK / AUDIO_SAMPLE_RATE;        // 512 @ 8k, 256 @ 16k, 128 @ 24k
+  constexpr uint8_t NADC = AUDIO_SAMPLE_RATE > 24000 ? 1 : 2;
+  constexpr uint8_t MADC = 24576000 / NADC / 128 / AUDIO_SAMPLE_RATE;  // 12 @ 8k, 6 @ 16k, 4 @ 24k/48k
+  constexpr uint8_t BCLK_N = DAC_MOD_CLK / 32 / AUDIO_SAMPLE_RATE;     // 16 @ 8k, 8 @ 16k, 4 @ 24k, 2 @ 48k
+  static_assert(DOSR * AUDIO_SAMPLE_RATE == DAC_MOD_CLK && MADC * 128 * NADC * AUDIO_SAMPLE_RATE == 24576000 &&
+                    BCLK_N * 32 * AUDIO_SAMPLE_RATE == DAC_MOD_CLK,
+                "AUDIO_SAMPLE_RATE must divide the 24.576 MHz MCLK evenly");
+  w(0, 0x0B, 0x82);          // NDAC = 2, powered
+  w(0, 0x0C, 0x80 | MDAC);   // MDAC, powered
+  w(0, 0x0D, DOSR >> 8);     // DOSR (MSB)
+  w(0, 0x0E, DOSR & 0xFF);   // DOSR (LSB)
+  w(0, 0x12, 0x80 | NADC);   // NADC, powered
+  w(0, 0x13, 0x80 | MADC);   // MADC, powered
   w(0, 0x14, 0x80);  // AOSR = 128
 
   // ---- Audio interface ----
   w(0, 0x1B, 0x0C);  // I2S, 16-bit, BCLK out, WCLK out (codec is master)
   w(0, 0x1D, 0x05);  // BDIV_CLKIN = DAC_MOD_CLK, keep BCLK/WCLK running when powered down
-  w(0, 0x1E, 0x90);  // BCLK N = 16, powered -> 256 kHz
+  w(0, 0x1E, 0x80 | BCLK_N);  // BCLK N, powered -> BCLK = 32 x fs
 
   // ---- Processing blocks ----
   w(0, 0x3C, 0x01);  // DAC PRB_P1
