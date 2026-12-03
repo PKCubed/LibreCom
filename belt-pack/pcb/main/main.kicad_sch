@@ -402,6 +402,52 @@
 		)
 	)
 	(sheet
+		(at 74.93 48.26)
+		(size 52.07 21.59)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0)
+		)
+		(uuid "37cac448-d3d5-41dd-9fac-16c0f93f9bdc")
+		(property "Sheetname" "SX1262"
+			(at 74.93 47.5484 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "SX1262.kicad_sch"
+			(at 74.93 70.4346 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "main"
+				(path "/19cfc171-6963-48c2-8529-99127d539213"
+					(page "5")
+				)
+			)
+		)
+	)
+	(sheet
 		(at 222.25 81.28)
 		(size 45.72 45.72)
 		(exclude_from_sim no)
