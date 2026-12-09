@@ -1,0 +1,5 @@
+# KiCad local snapshots
+.history/
+
+# Fresh local builds for MCU tests with checked-in build artifacts
+/mcu-tests/*/build-local/
