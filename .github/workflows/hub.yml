@@ -1,0 +1,77 @@
+name: Hub checks
+
+on:
+  push:
+    paths:
+      - '.github/workflows/hub.yml'
+      - 'software/hub/**'
+  pull_request:
+    paths:
+      - '.github/workflows/hub.yml'
+      - 'software/hub/**'
+
+permissions:
+  contents: read
+
+jobs:
+  cpp:
+    name: Hub C++
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and test the C++ hub
+        run: |
+          cmake -S software/hub/cpp -B software/hub/cpp/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build software/hub/cpp/build --parallel 2
+          ctest --test-dir software/hub/cpp/build --output-on-failure
+
+  laravel:
+    name: Hub Laravel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@2.40.0
+        with:
+          php-version: '8.5'
+          extensions: curl, dom, mbstring, pdo_sqlite, xml, zip
+          tools: composer:v2
+          coverage: none
+
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: software/hub/app/package-lock.json
+
+      - name: Build Vue assets and test Laravel
+        working-directory: software/hub/app
+        run: |
+          composer run setup --no-interaction
+          php artisan test
+
+      - name: Check the live Laravel greeting
+        working-directory: software/hub/app
+        run: |
+          php artisan serve --host=127.0.0.1 --port=8000 --tries=1 --no-reload > "$RUNNER_TEMP/librecom-hub.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+
+          if ! response=$(curl --fail --silent --show-error --retry 8 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:8000/hello-world) ||
+             ! grep -Fq 'Hello from LibreCom!' <<< "$response"; then
+            cat "$RUNNER_TEMP/librecom-hub.log"
+            exit 1
+          fi

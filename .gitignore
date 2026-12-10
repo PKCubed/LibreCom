@@ -1,0 +1,9 @@
+# Local KiCad files
+.history/
+*.kicad_prl
+~*.kicad_*.lck
+
+# Fresh local builds for MCU tests with checked-in build artifacts
+/mcu-tests/*/build-local/
+
+.DS_Store
