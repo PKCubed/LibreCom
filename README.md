@@ -10,6 +10,8 @@ By combining the wall-penetrating power of **Sub-GHz radio**, high quality low b
 
 This project wont be quite as feature rich as the top-of-the-line communication systems on the market, but with it's incredibly low price and open-source nature, we hope for it to reach into the live event production world.
 
+For setup instructions, see the [Quick Start guides](docs/quickstart/README.md).
+
 ## Sponsored by PCBWay!
 
 <p align="center">
@@ -74,7 +76,7 @@ The hardware is designed to decouple the heavy digital signal processing from th
 ## Repository layout
 
 - [Hardware](hardware/) contains the KiCad projects for the [belt pack](hardware/belt-pack/), [companion board](hardware/belt-pack-companion/), and [hub](hardware/hub/), plus the [audio jack test notes](hardware/audio-jack-test-board/).
-- [Software](software/) has folders for the [belt-pack firmware](software/belt-pack/), [hub application](software/hub/app/), and [hub firmware](software/hub/firmware/).
+- [Software](software/) has folders for the [belt-pack firmware](software/belt-pack/), [hub Laravel app](software/hub/app/), and [hub C++ code](software/hub/cpp/). [Hub firmware](software/hub/firmware/) is reserved for future MCU code.
 - [MCU tests](mcu-tests/) contains standalone audio-link experiments for the [RP2040 with Codec2](mcu-tests/rp2040-codec2-audio-link/), [RP2040 with ADPCM](mcu-tests/rp2040-adpcm-speech-link/), and [RP2350 with Codec2](mcu-tests/rp2350-codec2-audio-link/).
 
 The [PortaCom 2000 reference photos](hardware/reference/portacom-2000/) document the system LibreCom is intended to replace. The [README artwork](docs/assets/logos/) lives under `docs/`.
