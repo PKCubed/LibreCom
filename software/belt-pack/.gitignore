@@ -1,0 +1,11 @@
+# C and C++ build outputs
+build/
+build-local/
+cmake-build-*/
+CMakeCache.txt
+CMakeFiles/
+*.o
+*.obj
+*.exe
+*.elf
+*.uf2

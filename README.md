@@ -14,7 +14,7 @@ This project wont be quite as feature rich as the top-of-the-line communication 
 
 <p align="center">
   <a href="https://www.pcbway.com/">
-    <img src="Logo/pcbway-logo.png" alt="PCBWay" width="300">
+    <img src="docs/assets/logos/pcbway-logo.png" alt="PCBWay" width="300">
   </a>
 </p>
 
@@ -70,6 +70,16 @@ The hardware is designed to decouple the heavy digital signal processing from th
 * **The Hub:** Raspberry Pi Hat with custom hat including SX1262, I2S ADCs and DACs for physical audio IO, and some kind of physical user interface for quick adjustments to the system's configuration
 
 ---
+
+## Repository layout
+
+- [Hardware](hardware/) contains the KiCad projects for the [belt pack](hardware/belt-pack/), [companion board](hardware/belt-pack-companion/), and [hub](hardware/hub/), plus the [audio jack test notes](hardware/audio-jack-test-board/).
+- [Software](software/) has folders for the [belt-pack firmware](software/belt-pack/), [hub application](software/hub/app/), and [hub firmware](software/hub/firmware/).
+- [MCU tests](mcu-tests/) contains standalone audio-link experiments for the [RP2040 with Codec2](mcu-tests/rp2040-codec2-audio-link/), [RP2040 with ADPCM](mcu-tests/rp2040-adpcm-speech-link/), and [RP2350 with Codec2](mcu-tests/rp2350-codec2-audio-link/).
+
+The [PortaCom 2000 reference photos](hardware/reference/portacom-2000/) document the system LibreCom is intended to replace. The [README artwork](docs/assets/logos/) lives under `docs/`.
+
+Use a fresh `build-local/` directory when configuring the RP2040 ADPCM or RP2350 experiments. Their checked-in `build/` directories contain CMake caches from the previous locations.
 
 ## Licensing
 
