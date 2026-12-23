@@ -24005,7 +24005,7 @@
 				(justify left top)
 			)
 		)
-		(property "Datasheet" "https://knitter-switch.com/en/product-category/pushbutton-switches/mpbs/"
+		(property "Datasheet" "https://knitter-switch.com/wp-content/media/pms/Pushbutton%20Switches/MPBS/MPBS22H01-F14.pdf"
 			(at 264.16 225.4 0)
 			(hide yes)
 			(show_name no)
