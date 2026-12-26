@@ -1,3 +1,7 @@
+<!-- boardrepo-badge:v1 -->
+[![View on BoardRepo](https://boardrepo.com/badge/github.svg?v=3)](https://boardrepo.com/b/da099c60-17ea-43c5-b261-798124087c65?ref=github-readme)
+<!-- /boardrepo-badge:v1 -->
+
 # LibreCom
 **An Open-Source, Long-Range, Sub-GHz Digital Intercom System**
 
